@@ -6,7 +6,7 @@ export default function App() {
   const isHost = window.location.pathname.startsWith('/host');
 
   useEffect(() => {
-    if (!isHost) document.title = 'SMTE Queue Music — คิวเพลงรถทัวร์';
+    if (!isHost) document.title = "SMTE's Music Queue — คิวเพลงรถทัวร์";
   }, [isHost]);
 
   return isHost ? <Host /> : <Guest />;

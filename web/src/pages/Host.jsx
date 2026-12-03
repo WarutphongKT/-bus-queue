@@ -62,7 +62,7 @@ export default function Host() {
   }, []);
 
   useEffect(() => {
-    document.title = 'จอหลัก · SMTE Queue Music';
+    document.title = "จอหลัก · SMTE's Music Queue";
   }, []);
 
   // keep the free hosting instance awake while the bus player is open
@@ -189,8 +189,8 @@ export default function Host() {
     return (
       <div className="host-gate">
         <form className="card gate-card" onSubmit={submitPin}>
-          <img className="gate-logo" src="/smte-logo.png" alt="SMTE Queue Music" />
-          <h1>SMTE Queue Music</h1>
+          <img className="gate-logo" src="/smte-logo.png" alt="SMTE's Music Queue" />
+          <h1>SMTE's Music Queue</h1>
           <p className="muted">จอหลักบนรถ · ใส่ PIN เพื่อควบคุมคิวเพลง</p>
           <input
             className="pin-input"
@@ -215,7 +215,7 @@ export default function Host() {
       <header className="host-topbar">
         <div className="brand">
           <img className="brand-logo" src="/smte-logo.png" alt="SMTE" />
-          <span className="brand-name">SMTE Queue Music</span>
+          <span className="brand-name">SMTE's Music Queue</span>
           <span className="host-badge">จอหลัก</span>
         </div>
         <div className="topbar-right">

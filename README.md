@@ -1,4 +1,4 @@
-# 🎵 SMTE Queue Music — คิวเพลงสำหรับรถทัวร์
+# 🎵 SMTE's Music Queue — คิวเพลงสำหรับรถทัวร์
 
 ทุกคนบนรถเพิ่มเพลง YouTube เข้าคิวได้เองจากมือถือ ไม่ต้องมีคนกลางกดเพิ่มให้ ·
 จอใหญ่บนรถเป็นตัวเล่นเสียง ส่วนมือถือทุกเครื่องเป็นรีโมท
@@ -86,7 +86,7 @@ copy .env.example .env
 cd C:\Users\ppgam\bus-queue
 git init
 git add .
-git commit -m "SMTE Queue Music"
+git commit -m "SMTE's Music Queue"
 ```
 
 สร้าง repo เปล่าใน GitHub (private ได้) แล้ว:
