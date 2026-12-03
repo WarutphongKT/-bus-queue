@@ -1,0 +1,26 @@
+{
+  "name": "bus-queue",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "YouTube queue for the tour bus - everyone adds songs from their phone",
+  "scripts": {
+    "build": "npm --prefix web install --no-audit --no-fund && npm --prefix web run build",
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "dev:web": "npm --prefix web run dev",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.1",
+    "express": "^5.1.0",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

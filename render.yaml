@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: bus-queue
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm --prefix web install --no-audit --no-fund && npm --prefix web run build
+    startCommand: node server/index.js
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST_PIN
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: MAX_SONGS_PER_USER
+        value: "3"

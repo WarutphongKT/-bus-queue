@@ -1,0 +1,265 @@
+import { useEffect, useState } from 'react';
+import { socket } from '../lib/socket';
+import Player from '../components/Player';
+import { Toast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
+import { initials, onThumbError, thumbOf } from '../lib/format';
+
+const PIN_KEY = 'bq_host_pin';
+
+export default function Host() {
+  const [state, setState] = useState(null);
+  const [authed, setAuthed] = useState(false);
+  const [pin, setPin] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [connected, setConnected] = useState(socket.connected);
+  const [copied, setCopied] = useState(false);
+  const [publicUrl, setPublicUrl] = useState(null);
+  const { toast, show } = useToast();
+
+  useEffect(() => {
+    fetch('/api/config')
+      .then((r) => r.json())
+      .then((cfg) => setPublicUrl(cfg.publicUrl))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const onState = (next) => setState(next);
+    const onConnect = () => setConnected(true);
+    const onDisconnect = () => setConnected(false);
+    socket.on('state', onState);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    return () => {
+      socket.off('state', onState);
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+    };
+  }, []);
+
+  useEffect(() => {
+    const tryAuth = () => {
+      const saved = localStorage.getItem(PIN_KEY);
+      if (!saved) return;
+      socket.emit('host:auth', { pin: saved }, (res) => {
+        if (res?.ok) setAuthed(true);
+        else localStorage.removeItem(PIN_KEY);
+      });
+    };
+    if (socket.connected) tryAuth();
+    socket.on('connect', tryAuth);
+    return () => socket.off('connect', tryAuth);
+  }, []);
+
+  useEffect(() => {
+    document.title = 'จอหลัก · Bus Queue';
+  }, []);
+
+  // keep the free hosting instance awake while the bus player is open
+  useEffect(() => {
+    const ping = () => fetch('/api/health').catch(() => {});
+    const timer = setInterval(ping, 10 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  function submitPin(e) {
+    e.preventDefault();
+    setPinError('');
+    socket.emit('host:auth', { pin: pin.trim() }, (res) => {
+      if (res?.ok) {
+        localStorage.setItem(PIN_KEY, pin.trim());
+        setAuthed(true);
+      } else {
+        setPinError(res?.error || 'PIN ไม่ถูกต้อง');
+      }
+    });
+  }
+
+  const joinUrl = publicUrl
+    ? `${String(publicUrl).replace(/\/+$/, '')}/`
+    : `${window.location.origin}/`;
+  const qrUrl = `/api/qr?text=${encodeURIComponent(joinUrl)}`;
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(joinUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      show('คัดลอกไม่สำเร็จ — เลือกลิงก์ด้านล่างแทน', 'error');
+    }
+  }
+
+  function hostAction(event, payload = {}, okText) {
+    socket.emit(event, payload, (res) => {
+      if (res?.ok) {
+        if (okText) show(okText, 'success');
+      } else {
+        show(res?.error || 'ทำรายการไม่สำเร็จ', 'error');
+      }
+    });
+  }
+
+  function resetQueue() {
+    if (!window.confirm('ล้างคิวทั้งหมด? เพลงที่เล่นไปแล้วจะหายด้วย')) return;
+    hostAction('host:reset', {}, 'ล้างคิวแล้ว');
+  }
+
+  if (!authed) {
+    return (
+      <div className="host-gate">
+        <form className="card gate-card" onSubmit={submitPin}>
+          <div className="gate-icon">🎛️</div>
+          <h1>จอหลักบนรถ</h1>
+          <p className="muted">ใส่ PIN เพื่อควบคุมคิวเพลง</p>
+          <input
+            className="pin-input"
+            type="password"
+            inputMode="numeric"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            placeholder="PIN"
+            autoFocus
+          />
+          {pinError && <div className="form-error">{pinError}</div>}
+          <button className="primary-btn" type="submit" disabled={!pin.trim()}>เข้าสู่จอหลัก</button>
+          <p className="tiny muted">PIN ตั้งค่าในไฟล์ .env (HOST_PIN)</p>
+          <a className="tiny link" href="/">← กลับหน้าคิวเพลง</a>
+        </form>
+      </div>
+    );
+  }
+
+  const now = state?.nowPlaying;
+
+  return (
+    <div className="host-page">
+      <header className="host-topbar">
+        <div className="brand">
+          <span className="brand-mark">🎵</span>
+          <span className="brand-name">Bus Queue</span>
+          <span className="host-badge">จอหลัก</span>
+        </div>
+        <div className="topbar-right">
+          {!connected && <span className="offline-pill">ออฟไลน์</span>}
+          <span className="room-pill">ห้อง {state?.roomCode || '…'}</span>
+          <span className="online-pill">
+            <span className="live-dot" />
+            {state?.onlineCount ?? 0} คนออนไลน์
+          </span>
+        </div>
+      </header>
+
+      <main className="host-main">
+        <section className="stage">
+          <Player
+            song={now}
+            onEnded={(songId) => socket.emit('player:ended', { songId })}
+            onError={(songId, code) => socket.emit('player:error', { songId, code })}
+            onSkip={() => hostAction('host:skip', {}, 'ข้ามเพลงแล้ว')}
+          />
+
+          <div className="now-strip">
+            <div className="now-strip-main">
+              <div className="now-strip-label">กำลังเล่น</div>
+              <div className="now-strip-title">
+                {now?.title || 'ยังไม่มีเพลง — ให้เพื่อนสแกน QR เพื่อเพิ่มเพลง'}
+              </div>
+              {now?.addedBy && (
+                <div className="now-strip-sub">
+                  <span className="owner-chip" style={{ '--dot': now.addedBy.color }}>
+                    {initials(now.addedBy.name)}
+                  </span>
+                  เพิ่มโดย {now.addedBy.name}
+                </div>
+              )}
+            </div>
+            <div className="now-strip-actions">
+              <button className="ghost-btn" onClick={() => hostAction('host:skip', {}, 'ข้ามเพลงแล้ว')}>
+                ⏭ ข้ามเพลง
+              </button>
+              <button
+                className={`ghost-btn ${state?.locked ? 'active' : ''}`}
+                onClick={() => hostAction('host:lock', { locked: !state?.locked }, state?.locked ? 'ปลดล็อกคิวแล้ว' : 'ล็อกคิวแล้ว')}
+              >
+                {state?.locked ? '🔓 ปลดล็อกคิว' : '🔒 ล็อกคิว'}
+              </button>
+              <button className="ghost-btn danger" onClick={resetQueue}>🗑 ล้างคิว</button>
+            </div>
+          </div>
+        </section>
+
+        <aside className="side">
+          <div className="qr-card card">
+            <div className="qr-title">สแกนเพื่อเข้าคิวเพลง</div>
+            <img className="qr-img" src={qrUrl} alt="QR เข้าห้องคิวเพลง" />
+            <div className="qr-code">ห้อง {state?.roomCode || '…'}</div>
+            <button className="copy-btn" onClick={copyLink}>
+              {copied ? '✅ คัดลอกแล้ว' : '🔗 คัดลอกลิงก์ให้เพื่อน'}
+            </button>
+            <div className="tiny muted qr-url">{joinUrl}</div>
+          </div>
+
+          <div className="side-queue card">
+            <div className="section-head">
+              <h2>คิวถัดไป <span className="count-badge">{state?.queue?.length ?? 0}</span></h2>
+            </div>
+            <ul className="side-list">
+              {(state?.queue || []).map((song, i) => (
+                <li key={song.id} className="side-row">
+                  <span className="side-index">{i + 1}</span>
+                  <img
+                    src={thumbOf(song)}
+                    alt=""
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onError={onThumbError}
+                  />
+                  <div className="side-meta">
+                    <div className="side-title">{song.title}</div>
+                    <div className="side-owner">
+                      <span className="owner-chip" style={{ '--dot': song.addedBy?.color }}>
+                        {initials(song.addedBy?.name)}
+                      </span>
+                      {song.addedBy?.name}
+                    </div>
+                  </div>
+                  <button
+                    className="icon-btn"
+                    title="ลบเพลงนี้"
+                    onClick={() => hostAction('host:remove', { id: song.id })}
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+              {!state?.queue?.length && <li className="side-empty">คิวว่าง</li>}
+            </ul>
+          </div>
+
+          <div className="side-people card">
+            <div className="section-head">
+              <h2>คนในห้อง</h2>
+            </div>
+            <div className="avatar-row">
+              {(state?.users || []).map((u) => (
+                <span
+                  key={u.token}
+                  className="avatar"
+                  style={{ '--c': u.color }}
+                  title={u.name}
+                >
+                  {initials(u.name)}
+                </span>
+              ))}
+              {!state?.users?.length && <span className="tiny muted">ยังไม่มีใครออนไลน์</span>}
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <Toast toast={toast} />
+    </div>
+  );
+}
