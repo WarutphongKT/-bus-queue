@@ -294,7 +294,7 @@ function lanAddresses() {
 server.listen(PORT, '0.0.0.0', () => {
   const lan = lanAddresses();
   console.log('');
-  console.log('  🎵 Bus Queue พร้อมใช้งาน');
+  console.log('  🎵 SMTE Queue Music พร้อมใช้งาน');
   console.log(`  ➜ เครื่องนี้:      http://localhost:${PORT}/`);
   for (const ip of lan) console.log(`  ➜ ในวง WiFi:     http://${ip}:${PORT}/`);
   console.log(`  ➜ จอหลัก (host):  http://localhost:${PORT}/host`);

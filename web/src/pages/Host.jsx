@@ -17,6 +17,7 @@ export default function Host() {
   const [copied, setCopied] = useState(false);
   const [publicUrl, setPublicUrl] = useState(null);
   const [karaoke, setKaraoke] = useState(() => localStorage.getItem('bq_karaoke') === '1');
+  const [poster, setPoster] = useState(() => localStorage.getItem('bq_poster') !== '0');
   const [offset, setOffset] = useState(() => Number(localStorage.getItem('bq_karaoke_offset') || 0));
   const [currentTime, setCurrentTime] = useState(0);
   const [lyrics, setLyrics] = useState({ status: 'idle', lines: [], data: null });
@@ -61,7 +62,7 @@ export default function Host() {
   }, []);
 
   useEffect(() => {
-    document.title = 'จอหลัก · Bus Queue';
+    document.title = 'จอหลัก · SMTE Queue Music';
   }, []);
 
   // keep the free hosting instance awake while the bus player is open
@@ -74,6 +75,10 @@ export default function Host() {
   useEffect(() => {
     localStorage.setItem('bq_karaoke', karaoke ? '1' : '0');
   }, [karaoke]);
+
+  useEffect(() => {
+    localStorage.setItem('bq_poster', poster ? '1' : '0');
+  }, [poster]);
 
   useEffect(() => {
     localStorage.setItem('bq_karaoke_offset', String(offset));
@@ -184,9 +189,9 @@ export default function Host() {
     return (
       <div className="host-gate">
         <form className="card gate-card" onSubmit={submitPin}>
-          <div className="gate-icon">🎛️</div>
-          <h1>จอหลักบนรถ</h1>
-          <p className="muted">ใส่ PIN เพื่อควบคุมคิวเพลง</p>
+          <img className="gate-logo" src="/smte-logo.png" alt="SMTE Queue Music" />
+          <h1>SMTE Queue Music</h1>
+          <p className="muted">จอหลักบนรถ · ใส่ PIN เพื่อควบคุมคิวเพลง</p>
           <input
             className="pin-input"
             type="password"
@@ -209,8 +214,8 @@ export default function Host() {
     <div className="host-page">
       <header className="host-topbar">
         <div className="brand">
-          <span className="brand-mark">🎵</span>
-          <span className="brand-name">Bus Queue</span>
+          <img className="brand-logo" src="/smte-logo.png" alt="SMTE" />
+          <span className="brand-name">SMTE Queue Music</span>
           <span className="host-badge">จอหลัก</span>
         </div>
         <div className="topbar-right">
@@ -228,6 +233,8 @@ export default function Host() {
           <Player
             song={now}
             overlay={karaokeOverlay}
+            preview={poster}
+            previewSeconds={5}
             onProgress={(p) => setCurrentTime(p.current)}
             onEnded={(songId) => socket.emit('player:ended', { songId })}
             onError={(songId, code) => socket.emit('player:error', { songId, code })}
@@ -259,6 +266,13 @@ export default function Host() {
                 title="เปิด/ปิดเนื้อเพลงคาราโอเกะ"
               >
                 🎤 คาราโอเกะ
+              </button>
+              <button
+                className={`ghost-btn ${poster ? 'active' : ''}`}
+                onClick={() => setPoster((v) => !v)}
+                title="เปิด/ปิดโปสเตอร์เพลงก่อนเริ่มเล่น"
+              >
+                🖼 โปสเตอร์
               </button>
               <button
                 className={`ghost-btn ${state?.locked ? 'active' : ''}`}

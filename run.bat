@@ -17,7 +17,7 @@ if not exist web\dist\index.html (
 
 start "" http://localhost:3000/host
 echo.
-echo Starting Bus Queue... (close this window to stop)
+echo Starting SMTE Queue Music... (close this window to stop)
 echo.
 node server/index.js
 pause

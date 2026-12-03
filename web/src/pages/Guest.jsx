@@ -93,8 +93,8 @@ export default function Guest() {
     <div className="guest-page">
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark">🎵</span>
-          <span className="brand-name">Bus Queue</span>
+          <img className="brand-logo" src="/smte-logo.png" alt="SMTE" />
+          <span className="brand-name">SMTE Queue Music</span>
         </div>
         <div className="topbar-right">
           <span className="room-pill">ห้อง {state?.roomCode || '…'}</span>
