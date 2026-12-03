@@ -26,6 +26,8 @@ const songs = [
   { videoId: '9bZkp7q19f0', title: 'Song Two', channel: 'B', duration: 252 },
   { videoId: 'kJQP7kiw5Fk', title: 'Song Three', channel: 'C', duration: 280 },
   { videoId: 'OPf0YbXqDm0', title: 'Song Four', channel: 'D', duration: 250 },
+  { videoId: 'RgKAFK5djSk', title: 'Song Five', channel: 'E', duration: 230 },
+  { videoId: 'JGwWNGJdvx8', title: 'Song Six', channel: 'F', duration: 240 },
 ];
 
 const A = client();
@@ -55,11 +57,13 @@ check('A adds song 1', (await emit(A, 'queue:add', { video: songs[0] })).ok);
 check('A adds song 2', (await emit(A, 'queue:add', { video: songs[1] })).ok);
 check('A adds song 3', (await emit(A, 'queue:add', { video: songs[2] })).ok);
 const fourth = await emit(A, 'queue:add', { video: songs[3] });
-check('A blocked at 3 songs', !fourth.ok, JSON.stringify(fourth));
+check('A adds song 4 (no per-user limit)', fourth.ok, JSON.stringify(fourth));
+const fifth = await emit(A, 'queue:add', { video: songs[4] });
+check('A adds song 5 (no per-user limit)', fifth.ok, JSON.stringify(fifth));
 
 await new Promise((r) => setTimeout(r, 150));
 check('first song auto-playing', state?.nowPlaying?.videoId === songs[0].videoId);
-check('queue has 2 upcoming', state?.queue?.length === 2, `got ${state?.queue?.length}`);
+check('queue has 4 upcoming', state?.queue?.length === 4, `got ${state?.queue?.length}`);
 
 const dup = await emit(B, 'queue:add', { video: songs[0] });
 check('duplicate rejected', !dup.ok, JSON.stringify(dup));
@@ -80,7 +84,7 @@ const badPin = await emit(HOST, 'host:auth', { pin: '0000' });
 check('wrong PIN rejected', !badPin.ok);
 
 check('host locks queue', (await emit(HOST, 'host:lock', { locked: true })).ok);
-const blocked = await emit(B, 'queue:add', { video: songs[3] });
+const blocked = await emit(B, 'queue:add', { video: songs[5] });
 check('locked queue blocks guests', !blocked.ok, JSON.stringify(blocked));
 check('host unlocks queue', (await emit(HOST, 'host:lock', { locked: false })).ok);
 

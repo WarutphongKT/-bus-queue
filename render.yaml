@@ -13,4 +13,4 @@ services:
       - key: YOUTUBE_API_KEY
         sync: false
       - key: MAX_SONGS_PER_USER
-        value: "3"
+        value: "0"

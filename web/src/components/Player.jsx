@@ -48,6 +48,20 @@ export default function Player({
   const [showPoster, setShowPoster] = useState(false);
   const [countdown, setCountdown] = useState(0);
 
+  // YouTube captions can't be styled/removed from outside the iframe,
+  // so unload the captions module through the player API instead.
+  function killCaptions() {
+    const p = playerRef.current;
+    if (!p) return;
+    try {
+      p.unloadModule?.('captions');
+      p.setOption?.('captions', 'track', {});
+      p.setOption?.('captions', 'reload', false);
+    } catch {
+      /* ignore */
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     const wrapper = wrapperRef.current;
@@ -72,9 +86,15 @@ export default function Player({
           iv_load_policy: 3,
           disablekb: 1,
           fs: 0,
+          cc_load_policy: 0,
+          cc_lang_pref: '',
         },
         events: {
-          onReady: () => setReady(true),
+          onReady: () => {
+            killCaptions();
+            setReady(true);
+          },
+          onApiChange: () => killCaptions(),
           onStateChange: (event) => {
             const state = event.data;
             if (state === 1) {
@@ -117,6 +137,7 @@ export default function Player({
     try {
       if (song?.videoId) {
         p.loadVideoById(song.videoId);
+        killCaptions();
         if (!startedRef.current) {
           allowPlayRef.current = false;
           p.pauseVideo();

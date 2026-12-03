@@ -5,6 +5,7 @@ import SearchPanel from '../components/SearchPanel';
 import QueueList from '../components/QueueList';
 import NameModal from '../components/NameModal';
 import { Toast } from '../components/Toast';
+import ActivityFeed from '../components/ActivityFeed';
 import { useToast } from '../lib/useToast';
 import { initials, onThumbError, thumbOf } from '../lib/format';
 
@@ -86,8 +87,8 @@ export default function Guest() {
     });
   }
 
-  const maxPerUser = state?.maxPerUser ?? 3;
-  const limitReached = myCount >= maxPerUser;
+  const maxPerUser = state?.maxPerUser ?? 0;
+  const limitReached = maxPerUser > 0 && myCount >= maxPerUser;
 
   return (
     <div className="guest-page">
@@ -128,7 +129,7 @@ export default function Guest() {
         />
 
         <div className="limit-hint">
-          เพลงของฉัน {myCount}/{maxPerUser}
+          {maxPerUser > 0 ? `เพลงของฉัน ${myCount}/${maxPerUser}` : `เพลงของฉัน ${myCount} เพลง · เพิ่มได้ไม่จำกัด`}
           {limitReached && <span className="limit-warn"> · เต็มแล้ว ลบเพลงเก่าก่อนเพิ่มใหม่</span>}
         </div>
 
@@ -199,6 +200,7 @@ export default function Guest() {
       </main>
 
       <NameModal open={showName} initial={name} onSave={saveNick} />
+      <ActivityFeed />
       <Toast toast={toast} />
     </div>
   );

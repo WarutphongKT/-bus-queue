@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -185,7 +186,21 @@ io.on('connection', (socket) => {
     if (!token) return cb({ ok: false, error: 'กรุณาเข้าห้องก่อน' });
     const user = getUser(token);
     const result = addSong(user, payload.video || {});
-    if (result.ok) broadcast();
+    if (result.ok) {
+      broadcast();
+      io.emit('activity', {
+        id: crypto.randomUUID(),
+        kind: 'add',
+        at: Date.now(),
+        by: user?.name || 'เพื่อน',
+        song: {
+          id: result.song?.id,
+          title: result.song?.title,
+          channel: result.song?.channel,
+          thumbnail: result.song?.thumbnail,
+        },
+      });
+    }
     return cb(result);
   });
 
@@ -193,7 +208,21 @@ io.on('connection', (socket) => {
     const user = getUser(socket.data.token);
     if (!user && !socket.data.isHost) return cb({ ok: false, error: 'กรุณาเข้าห้องก่อน' });
     const result = removeSong(user, payload.id, Boolean(socket.data.isHost));
-    if (result.ok) broadcast();
+    if (result.ok) {
+      broadcast();
+      io.emit('activity', {
+        id: crypto.randomUUID(),
+        kind: 'remove',
+        at: Date.now(),
+        by: user?.name || 'จอหลัก',
+        song: {
+          id: result.song?.id,
+          title: result.song?.title,
+          channel: result.song?.channel,
+          thumbnail: result.song?.thumbnail,
+        },
+      });
+    }
     return cb(result);
   });
 

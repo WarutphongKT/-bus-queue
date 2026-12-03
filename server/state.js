@@ -19,7 +19,8 @@ function randomRoomCode() {
 
 export const settings = {
   hostPin: String(process.env.HOST_PIN || '2468'),
-  maxPerUser: Math.max(1, Number(process.env.MAX_SONGS_PER_USER || 3)),
+  // 0 = ไม่จำกัดจำนวนเพลงต่อคน
+  maxPerUser: Math.max(0, Number(process.env.MAX_SONGS_PER_USER || 0)),
   roomCode: (process.env.ROOM_CODE || '').trim().toUpperCase() || randomRoomCode(),
 };
 
@@ -89,7 +90,7 @@ export function loadState() {
     state.history = Array.isArray(saved.history) ? saved.history : [];
     state.users = saved.users || {};
     state.locked = Boolean(saved.locked);
-    state.maxPerUser = Number(saved.maxPerUser) || settings.maxPerUser;
+    state.maxPerUser = settings.maxPerUser;
     state.roomCode = saved.roomCode || state.roomCode;
     state.startedAt = saved.startedAt || Date.now();
     state.version = Number(saved.version) || 0;
@@ -174,7 +175,7 @@ export function addSong(user, video) {
   if (already) return { ok: false, error: 'เพลงนี้อยู่ในคิวแล้ว' };
 
   const limit = state.maxPerUser;
-  if (songsAddedBy(user.token) >= limit) {
+  if (limit > 0 && songsAddedBy(user.token) >= limit) {
     return { ok: false, error: `เพิ่มได้สูงสุด ${limit} เพลงต่อคน ลบเพลงเก่าก่อนนะ` };
   }
 
@@ -203,11 +204,12 @@ export function removeSong(user, songId, isHost = false) {
     }
     state.queue.splice(qi, 1);
     bump();
-    return { ok: true };
+    return { ok: true, song };
   }
   if (state.nowPlaying?.id === songId && isHost) {
+    const song = state.nowPlaying;
     skipCurrent('skip');
-    return { ok: true };
+    return { ok: true, song };
   }
   return { ok: false, error: 'ไม่พบเพลงในคิว' };
 }

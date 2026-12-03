@@ -3,6 +3,7 @@ import { socket } from '../lib/socket';
 import Player from '../components/Player';
 import Karaoke from '../components/Karaoke';
 import { Toast } from '../components/Toast';
+import ActivityFeed from '../components/ActivityFeed';
 import { useToast } from '../lib/useToast';
 import { initials, onThumbError, thumbOf } from '../lib/format';
 
@@ -363,6 +364,7 @@ export default function Host() {
         </aside>
       </main>
 
+      <ActivityFeed />
       <Toast toast={toast} />
     </div>
   );
