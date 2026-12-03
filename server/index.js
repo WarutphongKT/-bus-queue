@@ -24,6 +24,7 @@ import {
   skipCurrent,
 } from './state.js';
 import { resolveLink, searchSongs, extractVideoId } from './youtube.js';
+import { getLyrics } from './lyrics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -97,6 +98,26 @@ app.post('/api/link', rateLimit, async (req, res) => {
     return res.json({ video });
   } catch {
     return res.status(500).json({ error: 'ดึงข้อมูลวิดีโอไม่สำเร็จ' });
+  }
+});
+
+app.get('/api/lyrics', rateLimit, async (req, res) => {
+  const videoId = String(req.query.videoId || '');
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+    return res.status(400).json({ found: false, error: 'videoId ไม่ถูกต้อง' });
+  }
+  try {
+    const out = await getLyrics({
+      videoId,
+      title: String(req.query.title || ''),
+      channel: String(req.query.channel || ''),
+      duration: Number(req.query.duration) || 0,
+    });
+    res.set('Cache-Control', 'public, max-age=600');
+    return res.json(out);
+  } catch (err) {
+    console.error('[lyrics]', err.message);
+    return res.status(500).json({ found: false, error: 'โหลดเนื้อเพลงไม่สำเร็จ' });
   }
 });
 

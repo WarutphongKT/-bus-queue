@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { socket } from '../lib/socket';
 import Player from '../components/Player';
+import Karaoke from '../components/Karaoke';
 import { Toast } from '../components/Toast';
 import { useToast } from '../lib/useToast';
 import { initials, onThumbError, thumbOf } from '../lib/format';
@@ -15,7 +16,14 @@ export default function Host() {
   const [connected, setConnected] = useState(socket.connected);
   const [copied, setCopied] = useState(false);
   const [publicUrl, setPublicUrl] = useState(null);
+  const [karaoke, setKaraoke] = useState(() => localStorage.getItem('bq_karaoke') === '1');
+  const [offset, setOffset] = useState(() => Number(localStorage.getItem('bq_karaoke_offset') || 0));
+  const [currentTime, setCurrentTime] = useState(0);
+  const [lyrics, setLyrics] = useState({ status: 'idle', lines: [], data: null });
+  const lyricsCache = useRef(new Map());
   const { toast, show } = useToast();
+  const now = state?.nowPlaying;
+  const nowVideoId = now?.videoId;
 
   useEffect(() => {
     fetch('/api/config')
@@ -63,6 +71,55 @@ export default function Host() {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    localStorage.setItem('bq_karaoke', karaoke ? '1' : '0');
+  }, [karaoke]);
+
+  useEffect(() => {
+    localStorage.setItem('bq_karaoke_offset', String(offset));
+  }, [offset]);
+
+  useEffect(() => {
+    setCurrentTime(0);
+  }, [nowVideoId]);
+
+  // load synced lyrics when karaoke mode is on
+  useEffect(() => {
+    if (!karaoke || !nowVideoId) {
+      setLyrics({ status: 'idle', lines: [], data: null });
+      return undefined;
+    }
+    const cached = lyricsCache.current.get(nowVideoId);
+    if (cached) {
+      setLyrics({ status: cached.found ? 'ready' : 'empty', lines: cached.lines || [], data: cached });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setLyrics({ status: 'loading', lines: [], data: null });
+    const params = new URLSearchParams({
+      videoId: nowVideoId,
+      title: now?.title || '',
+      channel: now?.channel || '',
+      duration: String(now?.duration || 0),
+    });
+    fetch(`/api/lyrics?${params.toString()}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (cancelled) return;
+        lyricsCache.current.set(nowVideoId, data);
+        setLyrics({ status: data.found ? 'ready' : 'empty', lines: data.lines || [], data });
+      })
+      .catch(() => {
+        if (!cancelled) setLyrics({ status: 'error', lines: [], data: null });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [karaoke, nowVideoId]);
+
   function submitPin(e) {
     e.preventDefault();
     setPinError('');
@@ -80,6 +137,23 @@ export default function Host() {
     ? `${String(publicUrl).replace(/\/+$/, '')}/`
     : `${window.location.origin}/`;
   const qrUrl = `/api/qr?text=${encodeURIComponent(joinUrl)}`;
+
+  const karaokeOverlay = karaoke ? (
+    <div className="karaoke-layer">
+      {lyrics.status === 'loading' && (
+        <div className="karaoke-status"><span className="spinner" />กำลังโหลดเนื้อเพลง…</div>
+      )}
+      {lyrics.status === 'empty' && (
+        <div className="karaoke-status">ไม่พบเนื้อเพลงซิงก์สำหรับเพลงนี้</div>
+      )}
+      {lyrics.status === 'error' && (
+        <div className="karaoke-status">โหลดเนื้อเพลงไม่สำเร็จ</div>
+      )}
+      {lyrics.status === 'ready' && lyrics.lines.length > 0 && (
+        <Karaoke lines={lyrics.lines} current={currentTime} offset={offset} />
+      )}
+    </div>
+  ) : null;
 
   async function copyLink() {
     try {
@@ -131,8 +205,6 @@ export default function Host() {
     );
   }
 
-  const now = state?.nowPlaying;
-
   return (
     <div className="host-page">
       <header className="host-topbar">
@@ -155,6 +227,8 @@ export default function Host() {
         <section className="stage">
           <Player
             song={now}
+            overlay={karaokeOverlay}
+            onProgress={(p) => setCurrentTime(p.current)}
             onEnded={(songId) => socket.emit('player:ended', { songId })}
             onError={(songId, code) => socket.emit('player:error', { songId, code })}
             onSkip={() => hostAction('host:skip', {}, 'ข้ามเพลงแล้ว')}
@@ -180,12 +254,28 @@ export default function Host() {
                 ⏭ ข้ามเพลง
               </button>
               <button
+                className={`ghost-btn ${karaoke ? 'active' : ''}`}
+                onClick={() => setKaraoke((v) => !v)}
+                title="เปิด/ปิดเนื้อเพลงคาราโอเกะ"
+              >
+                🎤 คาราโอเกะ
+              </button>
+              <button
                 className={`ghost-btn ${state?.locked ? 'active' : ''}`}
                 onClick={() => hostAction('host:lock', { locked: !state?.locked }, state?.locked ? 'ปลดล็อกคิวแล้ว' : 'ล็อกคิวแล้ว')}
               >
                 {state?.locked ? '🔓 ปลดล็อกคิว' : '🔒 ล็อกคิว'}
               </button>
               <button className="ghost-btn danger" onClick={resetQueue}>🗑 ล้างคิว</button>
+              {karaoke && (
+                <div className="offset-group" title="ปรับให้ซับตรงกับเสียง">
+                  <span>เลื่อนซับ</span>
+                  <button onClick={() => setOffset((v) => Math.round((v - 0.5) * 10) / 10)}>−0.5</button>
+                  <span className="offset-value">{offset > 0 ? '+' : ''}{offset.toFixed(1)}s</span>
+                  <button onClick={() => setOffset((v) => Math.round((v + 0.5) * 10) / 10)}>+0.5</button>
+                  <button onClick={() => setOffset(0)} title="รีเซ็ต">↺</button>
+                </div>
+              )}
             </div>
           </div>
         </section>

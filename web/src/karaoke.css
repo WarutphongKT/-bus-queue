@@ -1,0 +1,131 @@
+.karaoke-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  pointer-events: none;
+  padding: 60px 26px 20px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.55) 55%, transparent);
+}
+
+.karaoke-lines {
+  max-width: 1080px;
+  margin: 0 auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.2s ease;
+}
+
+.k-line {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: clamp(14px, 1.7vw, 22px);
+  line-height: 1.35;
+  font-weight: 600;
+  transition: color 0.15s ease, font-size 0.15s ease, opacity 0.15s ease;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75);
+}
+
+.k-line.past {
+  opacity: 0.3;
+}
+
+.k-line.next {
+  opacity: 0.8;
+}
+
+.k-line.active {
+  color: #fff;
+  font-size: clamp(19px, 2.7vw, 36px);
+  font-weight: 800;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.85), 0 0 26px rgba(255, 59, 59, 0.28);
+}
+
+.k-line.active .k-main {
+  background: linear-gradient(90deg, #fff, #ffe6a8);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.k-main {
+  display: block;
+}
+
+.k-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.62em;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.5);
+  letter-spacing: 0.01em;
+}
+
+.k-line.active .k-sub {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.karaoke-status {
+  text-align: center;
+  color: #d9d9e0;
+  font-size: 14px;
+  padding: 10px;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+}
+
+.karaoke-status .spinner {
+  display: inline-block;
+  vertical-align: -3px;
+  margin-right: 8px;
+}
+
+.offset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.offset-group button {
+  min-width: 34px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: #dcdce3;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.offset-group button:hover {
+  background: #33333c;
+}
+
+.offset-value {
+  min-width: 42px;
+  text-align: center;
+  color: #fff;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .karaoke-layer {
+    padding: 40px 14px 14px;
+  }
+
+  .k-line {
+    font-size: 13px;
+  }
+
+  .k-line.active {
+    font-size: 19px;
+  }
+}

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { fmtTime } from '../lib/format';
 
 let apiPromise = null;
-
 function loadYouTubeApi() {
   if (window.YT?.Player) return Promise.resolve(window.YT);
   if (apiPromise) return apiPromise;
@@ -20,12 +19,16 @@ function loadYouTubeApi() {
   return apiPromise;
 }
 
-export default function Player({ song, onEnded, onError, onSkip }) {
+export default function Player({
+  song, onEnded, onError, onSkip, onProgress, overlay,
+}) {
   const wrapperRef = useRef(null);
   const playerRef = useRef(null);
   const startedRef = useRef(false);
   const songRef = useRef(song);
+  const progressCbRef = useRef(onProgress);
   songRef.current = song;
+  progressCbRef.current = onProgress;
 
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
@@ -108,11 +111,13 @@ export default function Player({ song, onEnded, onError, onSkip }) {
       const p = playerRef.current;
       if (!p?.getCurrentTime) return;
       try {
-        setProgress({ current: p.getCurrentTime() || 0, duration: p.getDuration() || 0 });
+        const next = { current: p.getCurrentTime() || 0, duration: p.getDuration() || 0 };
+        setProgress(next);
+        progressCbRef.current?.(next);
       } catch {
         /* ignore */
       }
-    }, 800);
+    }, 400);
     return () => clearInterval(timer);
   }, []);
 
@@ -186,6 +191,7 @@ export default function Player({ song, onEnded, onError, onSkip }) {
   return (
     <div className="player">
       <div className="player-frame" ref={wrapperRef}>
+        {overlay}
         {!started && (
           <div className="player-cover">
             <div className="cover-inner">
