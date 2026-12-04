@@ -13,16 +13,59 @@ const MISS_TTL = 30 * 60 * 1000;
 const NOISE = /\b(official video|official music video|official audio|official|music video|m\/v|mv|lyric video|lyrics?|audio|visuali[sz]er|performance|dance practice|dance video|choreography|practice|behind the scenes|version|fanclub|color coded|hd|4k|full hd|eng sub|thai sub)\b/gi;
 
 /** version tags that must match between the query and the lyric entry */
-const VERSIONS = /\b(live|remix|acoustic|cover|instrumental|karaoke|nightcore|slowed|reverb|sped up|tribute|demo|orchestral|piano)\b/i;
+const VERSIONS = /\b(live|remix|acoustic|cover|instrumental|karaoke|nightcore|slowed|reverb|sped up|tribute|demo|orchestral)\b/i;
 
 function cleanTitle(raw) {
   return String(raw || '')
-    .replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】|\{[^}]*\}/g, ' ')
+    .replace(/\([^)]*\)|\[[^\]]*\]|【[^】]*】|\{[^}]*\}|「[^」]*」|『[^』]*』/g, ' ')
     .replace(/["'“”‘’]/g, ' ')
     .replace(NOISE, ' ')
     .replace(/\s*[-–—|/]\s*$/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+/**
+ * Work out which part of a YouTube title is the song and which is the artist.
+ * Thai official uploads are usually "Song - Artist", while Western uploads are
+ * "Artist - Song", so use the channel name as the hint.
+ */
+function titleInfo(rawTitle, channel) {
+  const cleaned = cleanTitle(rawTitle);
+  const segments = cleaned.split(/\s+[-–—]\s+/).map((s) => s.trim()).filter(Boolean);
+  const leftRaw = segments.length > 1 ? segments[0] : '';
+  const rightRaw = segments.length > 1 ? segments.slice(1).join(' - ') : '';
+  // "Song (First Love) Ost. Film Name" -> keep only "Song"
+  const cutOst = (s) => s.replace(/(?:^|\s)ost\.?[\s\S]*$/i, ' ').trim();
+  const left = cutOst(leftRaw);
+  const right = cutOst(rightRaw);
+
+  const variants = new Set();
+  const add = (s) => {
+    const value = stripTrailingNoise(cleanTitle(s));
+    if (value.length >= 2) variants.add(value);
+  };
+  add(cleaned);
+  add(left);
+  add(right);
+
+  const cleanChannel = cleanArtist(channel);
+  const leftMatches = similarity(left, cleanChannel);
+  const rightMatches = similarity(right, cleanChannel);
+
+  let track = left || cleaned;
+  if (right && leftMatches >= 0.6 && rightMatches < leftMatches) track = right;
+  else if (right && rightMatches >= 0.6 && leftMatches < rightMatches) track = left;
+
+  return {
+    cleaned,
+    left,
+    right,
+    channel: cleanChannel,
+    track: track || cleaned,
+    other: track === left ? right : left,
+    variants: [...variants],
+  };
 }
 
 /** drop the last `n` words, but keep at least 2 words */
@@ -116,13 +159,6 @@ function similarity(a, b) {
 }
 
 /** split "Artist - Song" style titles */
-function splitArtistTitle(title) {
-  const clean = cleanTitle(title);
-  const m = clean.match(/^(.{2,60}?)\s+[-–—]\s+(.{2,120})$/);
-  if (!m) return null;
-  return { artist: m[1].trim(), track: m[2].trim() };
-}
-
 function parseLrc(lrc) {
   const raw = String(lrc || '');
   // LRC spec: a positive [offset:] makes lyrics appear sooner, so subtract it
@@ -185,19 +221,39 @@ async function lookupExact(track, artist, duration) {
   return [];
 }
 
+const LIVE_CONTEXT = /\blive\b(?=\s*(?:at|from|in|on|session|concert|version|album|tour|performance|recording|show)\b)/i;
+const STRONG_TAGS = /\b(remix|instrumental|karaoke|nightcore|slowed|reverb|sped up)\b/i;
+
 function versionOf(text) {
   const value = String(text || '');
   const segments = [];
-  // only look inside brackets/parentheses and after a " - " tail, so song
-  // titles like "Live Forever" are not mistaken for live recordings
-  for (const m of value.matchAll(/[([【]([^)\]】]{0,60})[)\]】]/g)) segments.push(m[1]);
+  // bracket tags are the most reliable signal
+  for (const m of value.matchAll(/[([【「]([^)\]】」]{0,60})[)\]】」]/g)) segments.push(m[1]);
   const tail = value.match(/\s[-–—]\s([^-–—]{0,40})$/);
   if (tail) segments.push(tail[1]);
   for (const segment of segments) {
     const m = segment.match(VERSIONS);
     if (m) return m[1].toLowerCase();
   }
+  // "Song - Live From Wembley" without brackets
+  const live = value.match(LIVE_CONTEXT);
+  if (live) return 'live';
+  const strong = value.match(STRONG_TAGS);
+  if (strong) return strong[1].toLowerCase();
   return '';
+}
+
+/** remove the artist name from a lyric entry's track name */
+function trackOnly(item, artist) {
+  let track = String(item?.trackName || '');
+  const name = String(artist || item?.artistName || '').trim();
+  if (!name || name.length < 2) return track.trim();
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  track = track
+    .replace(new RegExp(`\\s*[-–—]\\s*${escaped}\\s*$`, 'i'), '')
+    .replace(new RegExp(`^\\s*${escaped}\\s*[-–—]\\s*`, 'i'), '')
+    .replace(new RegExp(escaped, 'ig'), ' ');
+  return track.replace(/\s{2,}/g, ' ').trim();
 }
 
 function scoreItem(item, ctx) {
@@ -220,15 +276,25 @@ function scoreItem(item, ctx) {
     else score -= 50;
   }
 
-  const trackSim = similarity(ctx.track, item.trackName || '');
+  const candidateTrack = trackOnly(item, item.artistName);
+  const trackSims = ctx.variants.map((v) => ({ v, sim: similarity(v, candidateTrack) }));
+  trackSims.sort((a, b) => b.sim - a.sim);
+  const trackSim = trackSims[0]?.sim || 0;
+  const trackVariant = trackSims[0]?.v || '';
+
+  const artistCandidates = [ctx.channel, ctx.left, ctx.right].filter(Boolean);
+  let artistSim = 0;
+  for (const a of artistCandidates) {
+    artistSim = Math.max(artistSim, similarity(a, item.artistName || ''));
+  }
   score += trackSim * 42;
-  const artistSim = similarity(ctx.artist, item.artistName || '');
   score += artistSim * 12;
 
   // a live/remix/cover lyric file must not be used for the studio version
-  const wantVersion = versionOf(`${ctx.title} ${ctx.track}`);
+  const wantVersion = versionOf(ctx.title);
   const haveVersion = versionOf(`${item.trackName || ''} ${item.albumName || ''}`);
-  if (haveVersion && haveVersion !== wantVersion) score -= 55;
+  const versionConflict = Boolean(haveVersion && haveVersion !== wantVersion);
+  if (versionConflict) score -= 55;
   else if (wantVersion && !haveVersion) score -= 25;
 
   // lyrics that stop way before/after the track are probably the wrong version
@@ -238,7 +304,9 @@ function scoreItem(item, ctx) {
     if (last < dur * 0.3) score -= 15;
   }
 
-  return { item, lines, score, durDiff, trackSim, artistSim };
+  return {
+    item, lines, score, durDiff, trackSim, trackVariant, artistSim, versionConflict,
+  };
 }
 
 function normalize(best) {
@@ -262,11 +330,10 @@ export async function getLyrics({ videoId, title = '', channel = '', duration = 
   }
 
   const dur = Number(duration) || 0;
-  const split = splitArtistTitle(title);
-  const cleaned = cleanTitle(title);
-  const artist = split?.artist || cleanArtist(channel);
-  const track = stripTrailingNoise(split ? split.track : cleaned) || cleaned;
-  const ctx = { title, track, artist, duration: dur };
+  const info = titleInfo(title, channel);
+  const ctx = { title, duration: dur, ...info };
+  const track = info.track || info.cleaned;
+  const channelName = info.channel;
 
   const candidates = [];
   const seen = new Set();
@@ -280,62 +347,95 @@ export async function getLyrics({ videoId, title = '', channel = '', duration = 
 
   // 1) exact track/artist/duration lookup usually returns the canonical version
   if (track) {
-    take(await lookupExact(track, artist, dur));
-    if (!candidates.length) take(await lookupExact(track, '', dur));
+    take(await lookupExact(track, channelName, dur));
+    if (!candidates.length && channelName) take(await lookupExact(track, '', dur));
   }
 
-  // 2) targeted searches (track + artist first, then looser)
-  const queries = [
-    [track, artist],
-    [track, ''],
-    [cleaned, ''],
-    [artist ? `${track} ${artist}` : '', ''],
-  ];
+  // 2) targeted searches: both halves of a "Song - Artist" / "Artist - Song"
+  // title, then the whole cleaned title as a safety net
+  const searches = [];
+  const addSearch = (trackName, artistName) => {
+    if (!trackName && !artistName) return;
+    const sig = `${trackName}|${artistName}`;
+    if (searches.some((s) => s.sig === sig)) return;
+    searches.push({ sig, trackName, artistName });
+  };
+  addSearch(track, channelName);
+  addSearch(track, '');
+  if (info.other) addSearch(info.other, channelName);
+  if (info.other) addSearch(info.other, '');
+  if (info.cleaned) addSearch(info.cleaned, '');
 
   let best = null;
-  for (let i = 0; i < queries.length; i += 1) {
-    const [tt, aa] = queries[i];
-    if (!tt) continue;
+  const evaluate = () => {
+    for (const c of candidates) {
+      const scored = scoreItem(c, ctx);
+      if (scored && (!best || scored.score > best.score)) best = scored;
+    }
+  };
+
+  for (let i = 0; i < searches.length; i += 1) {
     if (i > 0) {
-      for (const c of candidates) {
-        const scored = scoreItem(c, ctx);
-        if (scored && (!best || scored.score > best.score)) best = scored;
-      }
+      evaluate();
       // already a confident match — no need for more network calls
-      if (best && best.score >= 88 && best.trackSim >= 0.6) break;
+      if (best && !best.versionConflict && best.trackSim >= 0.75
+        && best.durDiff !== null && best.durDiff <= 5) break;
     }
 
-    const params = new URLSearchParams();
-    if (tt) params.set('track_name', tt);
-    if (aa) params.set('artist_name', aa);
+    const { trackName, artistName } = searches[i];
     try {
-      const data = await fetchJson(`${API}/search?${params.toString()}`);
+      let data;
+      if (trackName) {
+        const params = new URLSearchParams();
+        params.set('track_name', trackName);
+        if (artistName) params.set('artist_name', artistName);
+        data = await fetchJson(`${API}/search?${params.toString()}`);
+      } else {
+        data = await searchLrclib(info.cleaned);
+      }
       take(Array.isArray(data) ? data : []);
     } catch (err) {
-      if (process.env.LYRICS_DEBUG) console.log('[lyrics] search failed', tt, err.message);
+      if (process.env.LYRICS_DEBUG) console.log('[lyrics] search failed', trackName, err.message);
     }
-    if (i === 0 && !candidates.length && tt) {
+
+    if (i === 0 && !candidates.length) {
       try {
-        take(await searchLrclib(`${tt} ${aa}`.trim()));
+        take(await searchLrclib(`${track} ${channelName}`.trim()));
       } catch {
         /* ignore */
       }
     }
   }
 
-  for (const c of candidates) {
-    const scored = scoreItem(c, ctx);
-    if (scored && (!best || scored.score > best.score)) best = scored;
-  }
+  evaluate();
 
   if (process.env.LYRICS_DEBUG) {
-    console.log('[lyrics]', { track, artist, duration: dur, seen: seen.size, best: best && {
-      score: Math.round(best.score), track: best.item.trackName, dur: best.item.duration, diff: best.durDiff, sim: best.trackSim,
-    } });
+    console.log('[lyrics]', {
+      track,
+      other: info.other,
+      variants: info.variants,
+      duration: dur,
+      seen: seen.size,
+      best: best && {
+        score: Math.round(best.score),
+        track: best.item.trackName,
+        dur: best.item.duration,
+        diff: best.durDiff,
+        sim: Math.round(best.trackSim * 100) / 100,
+        variant: best.trackVariant,
+        conflict: best.versionConflict,
+      },
+    });
   }
 
-  const confident = best && best.score >= 62
-    && (best.trackSim >= 0.34 || (best.durDiff !== null && best.durDiff <= 6));
+  const strongTitle = Boolean(best && best.trackSim >= 0.6);
+  const durationSane = Boolean(best && (best.durDiff === null || best.durDiff <= 150));
+  const confident = Boolean(best) && !best.versionConflict && durationSane && (
+    (best.score >= 62 && (best.trackSim >= 0.34 || (best.durDiff !== null && best.durDiff <= 6)))
+    // music videos often run much longer than the official audio (acting intro,
+    // outro, etc.) — trust a strong title match and let the user tap-to-sync
+    || (strongTitle && best.score >= 25)
+  );
 
   let result = { found: false, reason: seen.size ? 'no-synced-lyrics' : 'not-found' };
   if (confident) result = normalize(best);

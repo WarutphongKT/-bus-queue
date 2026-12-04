@@ -22,7 +22,7 @@ function loadYouTubeApi() {
 
 export default function Player({
   song, onEnded, onError, onSkip, onProgress, overlay,
-  preview = false, previewSeconds = 6,
+  preview = false, previewSeconds = 6, overrideVideoId = null,
 }) {
   const wrapperRef = useRef(null);
   const trackRef = useRef(null);
@@ -34,10 +34,14 @@ export default function Player({
   const previewRef = useRef(preview);
   const previewSecondsRef = useRef(previewSeconds);
   const playingRef = useRef(false);
+  const onEndedRef = useRef(onEnded);
+  const onErrorRef = useRef(onError);
   songRef.current = song;
   progressCbRef.current = onProgress;
   previewRef.current = preview;
   previewSecondsRef.current = previewSeconds;
+  onEndedRef.current = onEnded;
+  onErrorRef.current = onError;
 
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
@@ -116,9 +120,9 @@ export default function Player({
               playingRef.current = false;
               setPlaying(false);
             }
-            if (state === 0) onEnded?.(songRef.current?.id);
+            if (state === 0) onEndedRef.current?.(songRef.current?.id);
           },
-          onError: (event) => onError?.(songRef.current?.id, event.data),
+          onError: (event) => onErrorRef.current?.(songRef.current?.id, event.data),
         },
       });
     });
@@ -135,25 +139,29 @@ export default function Player({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // load a new track whenever the server's "now playing" changes
+  // load a new track whenever the server's "now playing" (or the karaoke
+  // instrumental override) changes
   useEffect(() => {
     if (!ready) return;
     const p = playerRef.current;
     if (!p) return;
+    const videoId = overrideVideoId || song?.videoId;
     try {
-      if (song?.videoId) {
-        p.loadVideoById(song.videoId);
+      if (videoId) {
+        if (overrideVideoId) p.loadVideoById({ videoId, startSeconds: 0 });
+        else p.loadVideoById(videoId);
         killCaptions();
         if (!startedRef.current) {
           allowPlayRef.current = false;
           p.pauseVideo();
-        } else if (previewRef.current) {
+        } else if (previewRef.current && !overrideVideoId) {
           allowPlayRef.current = false;
           p.pauseVideo();
           setCountdown(previewSecondsRef.current);
           setShowPoster(true);
         } else {
           allowPlayRef.current = true;
+          setShowPoster(false);
           p.playVideo();
         }
       } else if (p.stopVideo) {
@@ -164,7 +172,7 @@ export default function Player({
       /* ignore */
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, song?.id]);
+  }, [ready, song?.id, overrideVideoId]);
 
   // poster countdown -> start playback
   useEffect(() => {

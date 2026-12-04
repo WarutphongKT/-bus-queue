@@ -219,6 +219,103 @@ export async function searchSongs(rawQuery) {
   return { results, error: results.length ? null : 'ค้นหาไม่สำเร็จ ลองใช้อีกคำ หรือวางลิงก์ YouTube แทน', errors };
 }
 
+const INST_MARKERS = [
+  { re: /\binstrumental\b/i, score: 38 },
+  { re: /\boff\s*vocal\b|\bno\s*vocals?\b|\bminus\s*one\b/i, score: 36 },
+  { re: /\bbacking\s*track\b/i, score: 32 },
+  { re: /\bkaraoke\b/i, score: 26 },
+];
+
+const INST_BAD = /\b(piano|guitar|violin|flute|sax|cover|remix|nightcore|slowed|reverb|8d|tribute|orchestral|music\s*box)\b/i;
+
+function instNorm(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(official|music video|mv|lyric video|lyrics|audio|visuali[sz]er|hd|4k|version|performance|live)\b/gi, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function instTokens(text) {
+  return instNorm(text).split(' ').filter((w) => w.length > 1);
+}
+
+/** find a karaoke / instrumental upload of the same song */
+export async function findInstrumental({ title, channel = '', duration = 0, excludeVideoId = '' }) {
+  const base = instNorm(title);
+  if (!base) return null;
+
+  const cacheKey = `inst:${base}|${Math.round(Number(duration) || 0)}`;
+  const cached = cache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CACHE_TTL) return cached.data;
+
+  const queries = [
+    `${base} instrumental`,
+    `${base} karaoke`,
+    `${base} backing track`,
+  ];
+
+  const settled = await Promise.allSettled(queries.map((q) => searchSongs(q)));
+  const items = [];
+  const seen = new Set();
+  for (const out of settled) {
+    if (out.status !== 'fulfilled') continue;
+    for (const item of out.value.results || []) {
+      if (!item?.videoId || seen.has(item.videoId)) continue;
+      seen.add(item.videoId);
+      items.push(item);
+    }
+  }
+
+  const wantTokens = instTokens(base);
+  const channelTokens = instTokens(channel);
+  let best = null;
+  let bestScore = 0;
+
+  for (const item of items) {
+    if (item.videoId === excludeVideoId) continue;
+    const text = item.title || '';
+    const marker = INST_MARKERS.find((m) => m.re.test(text));
+    if (!marker) continue;
+
+    let score = marker.score;
+    if (INST_BAD.test(text)) score -= 45;
+
+    const haveTokens = new Set(instTokens(text));
+    if (wantTokens.length) {
+      let hits = 0;
+      for (const w of wantTokens) if (haveTokens.has(w)) hits += 1;
+      score += (hits / wantTokens.length) * 55;
+    }
+
+    if (channelTokens.length) {
+      const haveChannel = new Set(instTokens(item.channel));
+      let hits = 0;
+      for (const w of channelTokens) if (haveChannel.has(w)) hits += 1;
+      score += (hits / channelTokens.length) * 8;
+    }
+
+    if (duration > 0 && item.duration > 0) {
+      const diff = Math.abs(item.duration - duration);
+      if (diff <= 10) score += 20;
+      else if (diff <= 25) score += 12;
+      else if (diff <= 60) score += 3;
+      else if (diff > 150) score -= 30;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  }
+
+  const result = best && bestScore >= 60 ? { ...best, score: Math.round(bestScore) } : null;
+  cache.set(cacheKey, { at: Date.now(), data: result });
+  return result;
+}
+
 export async function resolveLink(url) {
   const videoId = extractVideoId(url);
   if (!videoId) return null;

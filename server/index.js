@@ -30,7 +30,7 @@ import {
   settings,
   skipCurrent,
 } from './state.js';
-import { resolveLink, searchSongs, extractVideoId } from './youtube.js';
+import { resolveLink, searchSongs, extractVideoId, findInstrumental } from './youtube.js';
 import { getLyrics } from './lyrics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -97,6 +97,21 @@ app.get('/api/search', rateLimit, async (req, res) => {
   } catch (err) {
     console.error('[search]', err.message);
     return res.status(500).json({ error: 'ค้นหาไม่สำเร็จ', results: [] });
+  }
+});
+
+app.get('/api/instrumental', rateLimit, async (req, res) => {
+  const title = String(req.query.title || '').slice(0, 160);
+  const channel = String(req.query.channel || '').slice(0, 120);
+  const duration = Number(req.query.duration) || 0;
+  const excludeVideoId = String(req.query.videoId || '');
+  if (!title) return res.status(400).json({ found: false, error: 'ต้องระบุชื่อเพลง' });
+  try {
+    const video = await findInstrumental({ title, channel, duration, excludeVideoId });
+    return res.json({ found: Boolean(video), video: video || null });
+  } catch (err) {
+    console.error('[instrumental]', err.message);
+    return res.status(500).json({ found: false, error: 'ค้นหาเวอร์ชันคาราโอเกะไม่สำเร็จ' });
   }
 });
 

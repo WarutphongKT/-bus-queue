@@ -36,6 +36,8 @@ export default function Host() {
   const offsetSongRef = useRef('');
   const skipOffsetSaveRef = useRef(false);
   const [lyrics, setLyrics] = useState({ status: 'idle', lines: [], data: null });
+  const [instrumental, setInstrumental] = useState(null);
+  const [instLoading, setInstLoading] = useState(false);
   const lyricsCache = useRef(new Map());
   const { toast, show } = useToast();
   const now = state?.nowPlaying;
@@ -107,6 +109,8 @@ export default function Host() {
 
   useEffect(() => {
     setProgress({ current: 0, duration: 0, playing: false, at: 0 });
+    setInstrumental(null);
+    setInstLoading(false);
   }, [nowVideoId]);
 
   // remember the lyric offset separately for each song
@@ -258,14 +262,17 @@ export default function Host() {
         <div className="karaoke-status">โหลดเนื้อเพลงไม่สำเร็จ</div>
       )}
       {lyrics.status === 'ready' && lyrics.lines.length > 0 && (
-        <Karaoke
-          lines={lyrics.lines}
-          current={progress.current}
-          playing={progress.playing}
-          sampledAt={progress.at}
-          offset={offset}
-          onPickLine={syncToLine}
-        />
+        <>
+          <Karaoke
+            lines={lyrics.lines}
+            current={progress.current}
+            playing={progress.playing}
+            sampledAt={progress.at}
+            offset={offset}
+            onPickLine={syncToLine}
+          />
+          <div className="karaoke-hint">แตะบรรทัดที่กำลังร้อง เพื่อซิงก์เนื้อเพลงกับเสียง</div>
+        </>
       )}
     </div>
   ) : null;
@@ -315,6 +322,35 @@ export default function Host() {
     const clamped = Math.max(-60, Math.min(60, next));
     setOffset(clamped);
     show(`ซิงก์เนื้อเพลงแล้ว (${clamped > 0 ? '+' : ''}${clamped.toFixed(1)}s)`, 'success');
+  }
+
+  async function toggleInstrumental() {
+    if (instrumental) {
+      setInstrumental(null);
+      show('กลับมาใช้เสียงต้นฉบับ', 'success');
+      return;
+    }
+    if (!now?.videoId) return;
+    setInstLoading(true);
+    try {
+      const params = new URLSearchParams({
+        title: now.title || '',
+        channel: now.channel || '',
+        duration: String(now.duration || 0),
+        videoId: now.videoId,
+      });
+      const res = await fetch(`/api/instrumental?${params.toString()}`).then((r) => r.json());
+      if (res?.found && res.video) {
+        setInstrumental(res.video);
+        show(`เปิดเวอร์ชันคาราโอเกะ: ${String(res.video.title || '').slice(0, 34)}`, 'success');
+      } else {
+        show('ไม่พบเวอร์ชันคาราโอเกะของเพลงนี้', 'error');
+      }
+    } catch {
+      show('ค้นหาเวอร์ชันคาราโอเกะไม่สำเร็จ', 'error');
+    } finally {
+      setInstLoading(false);
+    }
   }
 
   if (!authed && !roomCode) {
@@ -415,9 +451,17 @@ export default function Host() {
             overlay={karaokeOverlay}
             preview={poster}
             previewSeconds={5}
+            overrideVideoId={instrumental?.videoId || null}
             onProgress={setProgress}
             onEnded={(songId) => socket.emit('player:ended', { songId })}
-            onError={(songId, code) => socket.emit('player:error', { songId, code })}
+            onError={(songId, code) => {
+              if (instrumental) {
+                setInstrumental(null);
+                show('เวอร์ชันคาราโอเกะเล่นไม่ได้ กลับมาใช้ต้นฉบับ', 'error');
+                return;
+              }
+              socket.emit('player:error', { songId, code });
+            }}
             onSkip={() => hostAction('host:skip', {}, 'ข้ามเพลงแล้ว')}
           />
 
@@ -435,6 +479,12 @@ export default function Host() {
                   เพิ่มโดย {now.addedBy.name}
                 </div>
               )}
+              {instrumental && (
+                <div className="now-strip-sub karaoke-source">
+                  🎼 กำลังเล่นเวอร์ชันคาราโอเกะ
+                  {instrumental.title ? ` · ${instrumental.title}` : ''}
+                </div>
+              )}
             </div>
             <div className="now-strip-actions">
               <button className="ghost-btn" onClick={() => hostAction('host:skip', {}, 'ข้ามเพลงแล้ว')}>
@@ -445,7 +495,15 @@ export default function Host() {
                 onClick={() => setKaraoke((v) => !v)}
                 title="เปิด/ปิดเนื้อเพลงคาราโอเกะ"
               >
-                🎤 คาราโอเกะ
+                🎤 เนื้อเพลง
+              </button>
+              <button
+                className={`ghost-btn ${instrumental ? 'active' : ''}`}
+                onClick={toggleInstrumental}
+                disabled={instLoading || !now}
+                title="เล่นเวอร์ชันคาราโอเกะ/ไม่มีเสียงร้องแทนต้นฉบับ (ถ้ามี)"
+              >
+                {instLoading ? '⏳ กำลังหา…' : instrumental ? '🎼 เสียงร้อง: ปิด' : '🎼 ตัดเสียงร้อง'}
               </button>
               <button
                 className={`ghost-btn ${poster ? 'active' : ''}`}

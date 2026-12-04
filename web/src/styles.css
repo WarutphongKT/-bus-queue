@@ -1169,6 +1169,11 @@ a {
   transition: background 0.15s ease;
 }
 
+.ghost-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .ghost-btn:hover {
   background: var(--surface-3);
 }
