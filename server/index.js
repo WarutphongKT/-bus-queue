@@ -10,15 +10,21 @@ import { Server } from 'socket.io';
 
 import {
   addSong,
+  checkPin,
+  createRoom,
+  defaultRoom,
+  getRoom,
   getUser,
   hostSkip,
   hostTokens,
   joinUser,
   loadState,
   moveSong,
+  normalizeRoomCode,
   publicState,
   removeSong,
   resetRoom,
+  roomCount,
   setLocked,
   setOffline,
   settings,
@@ -60,18 +66,22 @@ function rateLimit(req, res, next) {
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, room: publicState().roomCode, uptime: process.uptime() });
+  res.json({ ok: true, rooms: roomCount(), uptime: process.uptime() });
 });
 
-app.get('/api/state', (_req, res) => {
-  res.json(publicState());
+app.get('/api/state', (req, res) => {
+  const room = getRoom(req.query.room) || defaultRoom();
+  if (!room) return res.status(404).json({ error: 'ไม่พบห้องนี้' });
+  res.json(publicState(room));
 });
 
 app.get('/api/config', (_req, res) => {
+  const room = defaultRoom();
   res.json({
     publicUrl: process.env.PUBLIC_URL || null,
-    roomCode: publicState().roomCode,
-    maxPerUser: publicState().maxPerUser,
+    maxPerUser: settings.maxPerUser,
+    rooms: roomCount(),
+    roomCode: room?.roomCode || null,
   });
 });
 
@@ -153,42 +163,76 @@ app.use((req, res, next) => {
 /* ---------- realtime ---------- */
 const TOKEN_RE = /^[a-zA-Z0-9-]{8,64}$/;
 
-function broadcast() {
-  io.emit('state', publicState());
+const roomKey = (code) => `room:${code}`;
+
+function broadcast(room) {
+  if (!room) return;
+  io.to(roomKey(room.roomCode)).emit('state', publicState(room));
 }
 
-let saveSoon = null;
-function broadcastSoon() {
-  if (saveSoon) return;
-  saveSoon = setTimeout(() => {
-    saveSoon = null;
-    broadcast();
-  }, 60);
+const soonTimers = new Map();
+function broadcastSoon(room) {
+  if (!room) return;
+  const key = room.roomCode;
+  if (soonTimers.has(key)) return;
+  soonTimers.set(key, setTimeout(() => {
+    soonTimers.delete(key);
+    broadcast(room);
+  }, 60));
+}
+
+function roomOf(socket) {
+  return getRoom(socket.data.roomCode);
+}
+
+function enterRoom(socket, room) {
+  const prev = socket.data.roomCode;
+  if (prev && prev !== room.roomCode) socket.leave(roomKey(prev));
+  socket.data.roomCode = room.roomCode;
+  socket.join(roomKey(room.roomCode));
 }
 
 io.on('connection', (socket) => {
-  socket.emit('state', publicState());
+  socket.on('room:create', (payload = {}, cb = () => {}) => {
+    const result = createRoom(payload.pin);
+    if (!result.ok) return cb(result);
+    const room = getRoom(result.roomCode);
+    socket.data.isHost = true;
+    enterRoom(socket, room);
+    hostTokens.add(socket.id);
+    return cb({ ok: true, roomCode: room.roomCode, pin: result.pin, state: publicState(room) });
+  });
+
+  socket.on('room:check', (payload = {}, cb = () => {}) => {
+    const room = getRoom(payload.roomCode);
+    if (!room) return cb({ ok: false, error: 'ไม่พบห้องนี้ ตรวจสอบรหัสอีกครั้ง' });
+    const online = Object.values(room.users).filter((u) => u.online).length;
+    return cb({ ok: true, roomCode: room.roomCode, onlineCount: online });
+  });
 
   socket.on('join', (payload = {}, cb = () => {}) => {
     const token = String(payload.token || '');
     if (!TOKEN_RE.test(token)) return cb({ ok: false, error: 'token ไม่ถูกต้อง' });
     const name = String(payload.name || '').trim().slice(0, 20);
     if (!name) return cb({ ok: false, error: 'ต้องใส่ชื่อก่อนเข้าห้อง' });
-    const user = joinUser(token, name);
+    const room = getRoom(payload.roomCode);
+    if (!room) return cb({ ok: false, error: 'ไม่พบห้องนี้ ตรวจสอบรหัสห้องอีกครั้ง', notFound: true });
+    const user = joinUser(room, token, name);
+    if (!user) return cb({ ok: false, error: 'เข้าห้องไม่สำเร็จ' });
     socket.data.token = token;
-    socket.join('room');
-    broadcast();
-    return cb({ ok: true, user });
+    enterRoom(socket, room);
+    broadcast(room);
+    return cb({ ok: true, user, state: publicState(room) });
   });
 
   socket.on('queue:add', (payload = {}, cb = () => {}) => {
-    const token = socket.data.token;
-    if (!token) return cb({ ok: false, error: 'กรุณาเข้าห้องก่อน' });
-    const user = getUser(token);
-    const result = addSong(user, payload.video || {});
+    const room = roomOf(socket);
+    if (!room) return cb({ ok: false, error: 'กรุณาเข้าห้องก่อน' });
+    const user = getUser(room, socket.data.token);
+    const result = addSong(room, user, payload.video || {});
     if (result.ok) {
-      broadcast();
-      io.emit('activity', {
+      broadcast(room);
+      io.to(roomKey(room.roomCode)).emit('activity', {
         id: crypto.randomUUID(),
         kind: 'add',
         at: Date.now(),
@@ -205,12 +249,14 @@ io.on('connection', (socket) => {
   });
 
   socket.on('queue:remove', (payload = {}, cb = () => {}) => {
-    const user = getUser(socket.data.token);
+    const room = roomOf(socket);
+    if (!room) return cb({ ok: false, error: 'กรุณาเข้าห้องก่อน' });
+    const user = getUser(room, socket.data.token);
     if (!user && !socket.data.isHost) return cb({ ok: false, error: 'กรุณาเข้าห้องก่อน' });
-    const result = removeSong(user, payload.id, Boolean(socket.data.isHost));
+    const result = removeSong(room, user, payload.id, Boolean(socket.data.isHost));
     if (result.ok) {
-      broadcast();
-      io.emit('activity', {
+      broadcast(room);
+      io.to(roomKey(room.roomCode)).emit('activity', {
         id: crypto.randomUUID(),
         kind: 'remove',
         at: Date.now(),
@@ -227,83 +273,104 @@ io.on('connection', (socket) => {
   });
 
   socket.on('queue:move', (payload = {}, cb = () => {}) => {
-    const user = getUser(socket.data.token);
-    const result = moveSong(user, payload.id, payload.toIndex, Boolean(socket.data.isHost));
-    if (result.ok) broadcast();
+    const room = roomOf(socket);
+    if (!room) return cb({ ok: false, error: 'กรุณาเข้าห้องก่อน' });
+    const user = getUser(room, socket.data.token);
+    const result = moveSong(room, user, payload.id, payload.toIndex, Boolean(socket.data.isHost));
+    if (result.ok) broadcast(room);
     return cb(result);
   });
 
   socket.on('host:auth', (payload = {}, cb = () => {}) => {
     socket.data.pinTries = (socket.data.pinTries || 0) + 1;
     if (socket.data.pinTries > 10) return cb({ ok: false, error: 'ลองผิดหลายครั้งเกินไป' });
-    if (String(payload.pin || '') !== settings.hostPin) {
+    const room = getRoom(payload.roomCode || socket.data.roomCode);
+    if (!room) return cb({ ok: false, error: 'ไม่พบห้องนี้ ตรวจสอบรหัสห้องอีกครั้ง', notFound: true });
+    if (!checkPin(room, payload.pin)) {
       return cb({ ok: false, error: 'PIN ไม่ถูกต้อง' });
     }
     socket.data.isHost = true;
+    enterRoom(socket, room);
     hostTokens.add(socket.id);
-    return cb({ ok: true });
+    return cb({ ok: true, roomCode: room.roomCode, state: publicState(room) });
   });
 
   socket.on('host:skip', (_payload, cb = () => {}) => {
     if (!socket.data.isHost) return cb({ ok: false, error: 'ไม่มีสิทธิ์' });
-    hostSkip();
-    broadcast();
+    const room = roomOf(socket);
+    if (!room) return cb({ ok: false, error: 'ไม่พบห้องนี้' });
+    hostSkip(room);
+    broadcast(room);
     return cb({ ok: true });
   });
 
   socket.on('host:lock', (payload = {}, cb = () => {}) => {
     if (!socket.data.isHost) return cb({ ok: false, error: 'ไม่มีสิทธิ์' });
-    setLocked(payload.locked);
-    broadcast();
+    const room = roomOf(socket);
+    if (!room) return cb({ ok: false, error: 'ไม่พบห้องนี้' });
+    setLocked(room, payload.locked);
+    broadcast(room);
     return cb({ ok: true });
   });
 
   socket.on('host:reset', (_payload, cb = () => {}) => {
     if (!socket.data.isHost) return cb({ ok: false, error: 'ไม่มีสิทธิ์' });
-    resetRoom();
-    broadcast();
+    const room = roomOf(socket);
+    if (!room) return cb({ ok: false, error: 'ไม่พบห้องนี้' });
+    resetRoom(room);
+    broadcast(room);
     return cb({ ok: true });
   });
 
   socket.on('host:remove', (payload = {}, cb = () => {}) => {
     if (!socket.data.isHost) return cb({ ok: false, error: 'ไม่มีสิทธิ์' });
-    const result = removeSong(null, payload.id, true);
-    if (result.ok) broadcast();
+    const room = roomOf(socket);
+    if (!room) return cb({ ok: false, error: 'ไม่พบห้องนี้' });
+    const result = removeSong(room, null, payload.id, true);
+    if (result.ok) broadcast(room);
     return cb(result);
   });
 
   // the host player reports track status
   socket.on('player:ended', (payload = {}) => {
     if (!socket.data.isHost) return;
-    const current = publicState().nowPlaying;
+    const room = roomOf(socket);
+    if (!room) return;
+    const current = room.nowPlaying;
     if (current && (!payload.songId || payload.songId === current.id)) {
-      skipCurrent('ended');
-      broadcast();
+      skipCurrent(room, 'ended');
+      broadcast(room);
     }
   });
 
   socket.on('player:error', (payload = {}) => {
     if (!socket.data.isHost) return;
-    const current = publicState().nowPlaying;
+    const room = roomOf(socket);
+    if (!room) return;
+    const current = room.nowPlaying;
     if (current && (!payload.songId || payload.songId === current.id)) {
       console.log(`[player] skipping unplayable video ${current.videoId} (${payload.code})`);
-      skipCurrent('unplayable');
-      broadcast();
+      skipCurrent(room, 'unplayable');
+      broadcast(room);
     }
   });
 
-  socket.on('player:sync', (_payload, cb = () => {}) => cb({ nowPlaying: publicState().nowPlaying }));
+  socket.on('player:sync', (_payload, cb = () => {}) => {
+    const room = roomOf(socket);
+    cb({ nowPlaying: room?.nowPlaying || null });
+  });
 
   socket.on('disconnect', () => {
     hostTokens.delete(socket.id);
+    const room = roomOf(socket);
     const token = socket.data.token;
-    if (!token) return;
+    if (!room || !token) return;
     // another tab of the same person may still be connected
     const stillOnline = [...io.sockets.sockets.values()]
-      .some((s) => s.id !== socket.id && s.data.token === token);
+      .some((s) => s.id !== socket.id && s.data.token === token && s.data.roomCode === room.roomCode);
     if (!stillOnline) {
-      setOffline(token);
-      broadcastSoon();
+      setOffline(room, token);
+      broadcastSoon(room);
     }
   });
 });
@@ -327,6 +394,8 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`  ➜ เครื่องนี้:      http://localhost:${PORT}/`);
   for (const ip of lan) console.log(`  ➜ ในวง WiFi:     http://${ip}:${PORT}/`);
   console.log(`  ➜ จอหลัก (host):  http://localhost:${PORT}/host`);
-  console.log(`  ➜ รหัสห้อง: ${publicState().roomCode}   PIN host: ${settings.hostPin}`);
+  const room = defaultRoom();
+  if (room) console.log(`  ➜ ห้องเริ่มต้น: ${room.roomCode}   PIN: ${room.hostPin}`);
+  console.log(`  ➜ จำนวนห้อง: ${roomCount()}`);
   console.log('');
 });

@@ -33,6 +33,7 @@ const songs = [
 const A = client();
 const B = client();
 const HOST = client();
+const BAD = client();
 
 const tokenA = 'aaaaaaaa-1111-2222-3333-444444444444';
 const tokenB = 'bbbbbbbb-1111-2222-3333-444444444444';
@@ -43,14 +44,19 @@ A.on('state', (s) => { state = s; });
 await new Promise((r) => A.on('connect', r));
 await new Promise((r) => B.on('connect', r));
 await new Promise((r) => HOST.on('connect', r));
+await new Promise((r) => BAD.on('connect', r));
 
-console.log('\n[1] join');
-check('host authenticates', (await emit(HOST, 'host:auth', { pin: PIN })).ok);
-await emit(HOST, 'host:reset', {});
-check('A joins', (await emit(A, 'join', { token: tokenA, name: 'นัท' })).ok);
-check('B joins', (await emit(B, 'join', { token: tokenB, name: 'มาย' })).ok);
+console.log('\n[1] room + join');
+const created = await emit(HOST, 'room:create', { pin: PIN });
+check('host creates a room', created.ok, JSON.stringify(created));
+const ROOM = created?.roomCode;
+check('room code returned', /^[A-Z0-9]{6}$/.test(ROOM || ''), ROOM);
+check('A joins wrong room rejected', !(await emit(A, 'join', { roomCode: 'ZZZZZZ', token: tokenA, name: 'นัท' })).ok);
+check('A joins', (await emit(A, 'join', { roomCode: ROOM, token: tokenA, name: 'นัท' })).ok);
+check('B joins', (await emit(B, 'join', { roomCode: ROOM, token: tokenB, name: 'มาย' })).ok);
 await new Promise((r) => setTimeout(r, 150));
 check('2 users online', state?.onlineCount === 2, `got ${state?.onlineCount}`);
+check('state carries room code', state?.roomCode === ROOM, state?.roomCode);
 
 console.log('\n[2] queue rules');
 check('A adds song 1', (await emit(A, 'queue:add', { video: songs[0] })).ok);
@@ -80,7 +86,7 @@ await new Promise((r) => setTimeout(r, 120));
 check('order changed on server', state?.queue?.[0]?.id === aSongId ? false : true);
 
 console.log('\n[5] host');
-const badPin = await emit(HOST, 'host:auth', { pin: '0000' });
+const badPin = await emit(BAD, 'host:auth', { roomCode: ROOM, pin: '0000' });
 check('wrong PIN rejected', !badPin.ok);
 
 check('host locks queue', (await emit(HOST, 'host:lock', { locked: true })).ok);
@@ -104,6 +110,7 @@ check('ended advances queue', state?.nowPlaying?.id !== current);
 A.close();
 B.close();
 HOST.close();
+BAD.close();
 
 console.log(`\n${fail === 0 ? '🎉 ALL PASS' : '⚠️ FAILURES'} — ${pass} passed, ${fail} failed\n`);
 process.exit(fail === 0 ? 0 : 1);

@@ -6,14 +6,26 @@ import { Toast } from '../components/Toast';
 import ActivityFeed from '../components/ActivityFeed';
 import { useToast } from '../lib/useToast';
 import { initials, onThumbError, thumbOf } from '../lib/format';
-
-const PIN_KEY = 'bq_host_pin';
+import {
+  buildJoinUrl,
+  getHostRoom,
+  normalizeCode,
+  pinKey,
+  roomFromUrl,
+  saveHostRoom,
+  setRoomInUrl,
+} from '../lib/room';
 
 export default function Host() {
   const [state, setState] = useState(null);
   const [authed, setAuthed] = useState(false);
+  const [roomCode, setRoomCode] = useState(() => roomFromUrl() || getHostRoom());
   const [pin, setPin] = useState('');
   const [pinError, setPinError] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [gateError, setGateError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(socket.connected);
   const [copied, setCopied] = useState(false);
   const [publicUrl, setPublicUrl] = useState(null);
@@ -49,18 +61,28 @@ export default function Host() {
   }, []);
 
   useEffect(() => {
+    if (!roomCode) return undefined;
     const tryAuth = () => {
-      const saved = localStorage.getItem(PIN_KEY);
+      const saved = localStorage.getItem(pinKey(roomCode));
       if (!saved) return;
-      socket.emit('host:auth', { pin: saved }, (res) => {
-        if (res?.ok) setAuthed(true);
-        else localStorage.removeItem(PIN_KEY);
+      socket.emit('host:auth', { roomCode, pin: saved }, (res) => {
+        if (res?.ok) {
+          setAuthed(true);
+          setPinError('');
+          if (res.state) setState(res.state);
+          saveHostRoom(roomCode);
+          setRoomInUrl(roomCode);
+        } else if (res?.notFound) {
+          setPinError(res.error || 'ไม่พบห้องนี้');
+        } else {
+          localStorage.removeItem(pinKey(roomCode));
+        }
       });
     };
     if (socket.connected) tryAuth();
     socket.on('connect', tryAuth);
     return () => socket.off('connect', tryAuth);
-  }, []);
+  }, [roomCode]);
 
   useEffect(() => {
     document.title = "จอหลัก · SMTE's Music Queue";
@@ -129,19 +151,81 @@ export default function Host() {
   function submitPin(e) {
     e.preventDefault();
     setPinError('');
-    socket.emit('host:auth', { pin: pin.trim() }, (res) => {
+    socket.emit('host:auth', { roomCode, pin: pin.trim() }, (res) => {
       if (res?.ok) {
-        localStorage.setItem(PIN_KEY, pin.trim());
+        localStorage.setItem(pinKey(roomCode), pin.trim());
+        saveHostRoom(roomCode);
+        setRoomInUrl(roomCode);
+        if (res.state) setState(res.state);
         setAuthed(true);
       } else {
         setPinError(res?.error || 'PIN ไม่ถูกต้อง');
+        if (res?.notFound) {
+          // let the host go back and pick another room
+          setAuthed(false);
+        }
       }
     });
   }
 
-  const joinUrl = publicUrl
-    ? `${String(publicUrl).replace(/\/+$/, '')}/`
-    : `${window.location.origin}/`;
+  function selectRoom(e) {
+    e.preventDefault();
+    const code = normalizeCode(joinCode);
+    if (code.length < 4) {
+      setGateError('รหัสห้องอย่างน้อย 4 ตัวอักษร');
+      return;
+    }
+    setBusy(true);
+    setGateError('');
+    socket.emit('room:check', { roomCode: code }, (res) => {
+      setBusy(false);
+      if (!res?.ok) {
+        setGateError(res?.error || 'ไม่พบห้องนี้');
+        return;
+      }
+      setPinError('');
+      setPin('');
+      setRoomCode(res.roomCode);
+    });
+  }
+
+  function createNewRoom(e) {
+    e.preventDefault();
+    const clean = newPin.trim();
+    if (!/^\d{4,8}$/.test(clean)) {
+      setGateError('PIN ต้องเป็นตัวเลข 4-8 หลัก');
+      return;
+    }
+    setBusy(true);
+    setGateError('');
+    socket.emit('room:create', { pin: clean }, (res) => {
+      setBusy(false);
+      if (!res?.ok) {
+        setGateError(res?.error || 'สร้างห้องไม่สำเร็จ');
+        return;
+      }
+      localStorage.setItem(pinKey(res.roomCode), clean);
+      saveHostRoom(res.roomCode);
+      setRoomInUrl(res.roomCode);
+      setRoomCode(res.roomCode);
+      setNewPin('');
+      setPinError('');
+      if (res.state) setState(res.state);
+      setAuthed(true);
+    });
+  }
+
+  function leaveRoom() {
+    setAuthed(false);
+    setRoomCode('');
+    setPin('');
+    setPinError('');
+    setGateError('');
+    saveHostRoom('');
+    setRoomInUrl('');
+  }
+
+  const joinUrl = buildJoinUrl(roomCode, publicUrl);
   const qrUrl = `/api/qr?text=${encodeURIComponent(joinUrl)}`;
 
   const karaokeOverlay = karaoke ? (
@@ -186,13 +270,61 @@ export default function Host() {
     hostAction('host:reset', {}, 'ล้างคิวแล้ว');
   }
 
+  if (!authed && !roomCode) {
+    return (
+      <div className="host-gate">
+        <div className="card gate-card">
+          <img className="gate-logo" src="/smte-logo.png" alt="SMTE's Music Queue" />
+          <h1>SMTE's Music Queue</h1>
+          <p className="muted">สร้างห้องของตัวเอง แล้วแชร์ให้เพื่อนเข้าด้วยรหัสห้อง</p>
+
+          <form className="gate-section" onSubmit={createNewRoom}>
+            <div className="gate-section-title">สร้างห้องใหม่</div>
+            <input
+              className="pin-input"
+              type="password"
+              inputMode="numeric"
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              placeholder="ตั้ง PIN 4-8 หลัก"
+              autoFocus
+            />
+            <button className="primary-btn" type="submit" disabled={busy || newPin.length < 4}>
+              {busy ? 'กำลังสร้าง…' : '＋ สร้างห้องใหม่'}
+            </button>
+          </form>
+
+          <div className="gate-divider"><span>หรือเข้าห้องที่มีอยู่แล้ว</span></div>
+
+          <form className="gate-section" onSubmit={selectRoom}>
+            <input
+              className="pin-input room-code-input"
+              value={joinCode}
+              onChange={(e) => setJoinCode(normalizeCode(e.target.value).slice(0, 6))}
+              placeholder="รหัสห้อง เช่น ABC123"
+              autoCapitalize="characters"
+              autoComplete="off"
+              maxLength={6}
+            />
+            <button className="ghost-btn gate-join-btn" type="submit" disabled={busy || joinCode.length < 4}>
+              เข้าห้องเดิม
+            </button>
+          </form>
+
+          {gateError && <div className="form-error">{gateError}</div>}
+          <a className="tiny link" href="/">← หน้าคิวเพลง</a>
+        </div>
+      </div>
+    );
+  }
+
   if (!authed) {
     return (
       <div className="host-gate">
         <form className="card gate-card" onSubmit={submitPin}>
           <img className="gate-logo" src="/smte-logo.png" alt="SMTE's Music Queue" />
           <h1>SMTE's Music Queue</h1>
-          <p className="muted">จอหลักบนรถ · ใส่ PIN เพื่อควบคุมคิวเพลง</p>
+          <p className="muted">ห้อง <b>{roomCode}</b> · ใส่ PIN เพื่อควบคุมคิวเพลง</p>
           <input
             className="pin-input"
             type="password"
@@ -204,8 +336,8 @@ export default function Host() {
           />
           {pinError && <div className="form-error">{pinError}</div>}
           <button className="primary-btn" type="submit" disabled={!pin.trim()}>เข้าสู่จอหลัก</button>
-          <p className="tiny muted">PIN ตั้งค่าในไฟล์ .env (HOST_PIN)</p>
-          <a className="tiny link" href="/">← กลับหน้าคิวเพลง</a>
+          <button className="ghost-btn gate-back" type="button" onClick={leaveRoom}>← เปลี่ยนห้อง</button>
+          <a className="tiny link" href="/">← หน้าคิวเพลง</a>
         </form>
       </div>
     );
@@ -221,7 +353,7 @@ export default function Host() {
         </div>
         <div className="topbar-right">
           {!connected && <span className="offline-pill">ออฟไลน์</span>}
-          <span className="room-pill">ห้อง {state?.roomCode || '…'}</span>
+          <span className="room-pill">ห้อง {state?.roomCode || roomCode || '…'}</span>
           <span className="online-pill">
             <span className="live-dot" />
             {state?.onlineCount ?? 0} คนออนไลน์
@@ -282,6 +414,9 @@ export default function Host() {
                 {state?.locked ? '🔓 ปลดล็อกคิว' : '🔒 ล็อกคิว'}
               </button>
               <button className="ghost-btn danger" onClick={resetQueue}>🗑 ล้างคิว</button>
+              <button className="ghost-btn" onClick={leaveRoom} title="ออกจากห้องนี้และสร้างห้องใหม่">
+                ＋ ห้องใหม่
+              </button>
               {karaoke && (
                 <div className="offset-group" title="ปรับให้ซับตรงกับเสียง">
                   <span>เลื่อนซับ</span>
@@ -299,7 +434,7 @@ export default function Host() {
           <div className="qr-card card">
             <div className="qr-title">สแกนเพื่อเข้าคิวเพลง</div>
             <img className="qr-img" src={qrUrl} alt="QR เข้าห้องคิวเพลง" />
-            <div className="qr-code">ห้อง {state?.roomCode || '…'}</div>
+            <div className="qr-code">ห้อง {state?.roomCode || roomCode || '…'}</div>
             <button className="copy-btn" onClick={copyLink}>
               {copied ? '✅ คัดลอกแล้ว' : '🔗 คัดลอกลิงก์ให้เพื่อน'}
             </button>

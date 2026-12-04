@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { socket } from '../lib/socket';
 import { getName, setName as saveName, token } from '../lib/identity';
+import {
+  getGuestRoom,
+  normalizeCode,
+  roomFromUrl,
+  saveGuestRoom,
+  setRoomInUrl,
+} from '../lib/room';
 import SearchPanel from '../components/SearchPanel';
 import QueueList from '../components/QueueList';
 import NameModal from '../components/NameModal';
@@ -14,6 +21,10 @@ export default function Guest() {
   const [name, setName] = useState(getName());
   const [showName, setShowName] = useState(!getName());
   const [connected, setConnected] = useState(socket.connected);
+  const [roomCode, setRoomCode] = useState(() => roomFromUrl() || getGuestRoom());
+  const [joinCode, setJoinCode] = useState('');
+  const [joinError, setJoinError] = useState('');
+  const [checking, setChecking] = useState(false);
   const { toast, show } = useToast();
 
   useEffect(() => {
@@ -31,16 +42,33 @@ export default function Guest() {
   }, []);
 
   useEffect(() => {
-    if (!name) return undefined;
+    if (!roomCode) return;
+    saveGuestRoom(roomCode);
+    setRoomInUrl(roomCode);
+    setJoinError('');
+  }, [roomCode]);
+
+  useEffect(() => {
+    if (!name || !roomCode) return undefined;
     const join = () => {
-      socket.emit('join', { token, name }, (res) => {
-        if (!res?.ok) show(res?.error || 'เข้าห้องไม่สำเร็จ', 'error');
+      socket.emit('join', { roomCode, token, name }, (res) => {
+        if (res?.ok) {
+          if (res.state) setState(res.state);
+          return;
+        }
+        if (res?.notFound) {
+          saveGuestRoom('');
+          setRoomCode('');
+          setJoinError(res.error || 'ไม่พบห้องนี้');
+          return;
+        }
+        show(res?.error || 'เข้าห้องไม่สำเร็จ', 'error');
       });
     };
     if (socket.connected) join();
     socket.on('connect', join);
     return () => socket.off('connect', join);
-  }, [name, show]);
+  }, [name, roomCode, show]);
 
   const me = state?.users?.find((u) => u.token === token);
   const myCount = useMemo(() => {
@@ -87,8 +115,55 @@ export default function Guest() {
     });
   }
 
+  function submitJoinCode(e) {
+    e.preventDefault();
+    const code = normalizeCode(joinCode);
+    if (code.length < 4) {
+      setJoinError('รหัสห้องอย่างน้อย 4 ตัวอักษร');
+      return;
+    }
+    setChecking(true);
+    setJoinError('');
+    socket.emit('room:check', { roomCode: code }, (res) => {
+      setChecking(false);
+      if (!res?.ok) {
+        setJoinError(res?.error || 'ไม่พบห้องนี้');
+        return;
+      }
+      setRoomCode(res.roomCode);
+      setJoinCode('');
+    });
+  }
+
   const maxPerUser = state?.maxPerUser ?? 0;
   const limitReached = maxPerUser > 0 && myCount >= maxPerUser;
+
+  if (!roomCode) {
+    return (
+      <div className="host-gate">
+        <form className="card gate-card" onSubmit={submitJoinCode}>
+          <img className="gate-logo" src="/smte-logo.png" alt="SMTE's Music Queue" />
+          <h1>เข้าห้องคิวเพลง</h1>
+          <p className="muted">ใส่รหัสห้อง 6 ตัวจากจอใหญ่บนรถ</p>
+          <input
+            className="pin-input room-code-input"
+            value={joinCode}
+            onChange={(e) => setJoinCode(normalizeCode(e.target.value).slice(0, 6))}
+            placeholder="เช่น ABC123"
+            autoCapitalize="characters"
+            autoComplete="off"
+            maxLength={6}
+            autoFocus
+          />
+          {joinError && <div className="form-error">{joinError}</div>}
+          <button className="primary-btn" type="submit" disabled={joinCode.trim().length < 4 || checking}>
+            {checking ? 'กำลังตรวจสอบ…' : 'เข้าห้อง'}
+          </button>
+          <a className="tiny link" href="/host">เป็นเจ้าของจอใหญ่? สร้างห้องใหม่</a>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="guest-page">
@@ -98,7 +173,7 @@ export default function Guest() {
           <span className="brand-name">SMTE's Music Queue</span>
         </div>
         <div className="topbar-right">
-          <span className="room-pill">ห้อง {state?.roomCode || '…'}</span>
+          <span className="room-pill">ห้อง {state?.roomCode || roomCode}</span>
           <span className="online-pill">
             <span className="live-dot" />
             {state?.onlineCount ?? 0} คน
