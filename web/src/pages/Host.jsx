@@ -32,7 +32,9 @@ export default function Host() {
   const [karaoke, setKaraoke] = useState(() => localStorage.getItem('bq_karaoke') === '1');
   const [poster, setPoster] = useState(() => localStorage.getItem('bq_poster') !== '0');
   const [offset, setOffset] = useState(() => Number(localStorage.getItem('bq_karaoke_offset') || 0));
-  const [currentTime, setCurrentTime] = useState(0);
+  const [progress, setProgress] = useState({ current: 0, duration: 0, playing: false, at: 0 });
+  const offsetSongRef = useRef('');
+  const skipOffsetSaveRef = useRef(false);
   const [lyrics, setLyrics] = useState({ status: 'idle', lines: [], data: null });
   const lyricsCache = useRef(new Map());
   const { toast, show } = useToast();
@@ -104,12 +106,28 @@ export default function Host() {
   }, [poster]);
 
   useEffect(() => {
-    localStorage.setItem('bq_karaoke_offset', String(offset));
-  }, [offset]);
+    setProgress({ current: 0, duration: 0, playing: false, at: 0 });
+  }, [nowVideoId]);
+
+  // remember the lyric offset separately for each song
+  useEffect(() => {
+    if (!nowVideoId) return;
+    offsetSongRef.current = nowVideoId;
+    const raw = localStorage.getItem(`bq_karaoke_offset_${nowVideoId}`);
+    const saved = raw == null ? Number(localStorage.getItem('bq_karaoke_offset') || 0) : Number(raw);
+    skipOffsetSaveRef.current = true;
+    setOffset(Number.isFinite(saved) ? saved : 0);
+  }, [nowVideoId]);
 
   useEffect(() => {
-    setCurrentTime(0);
-  }, [nowVideoId]);
+    if (!nowVideoId || offsetSongRef.current !== nowVideoId) return;
+    if (skipOffsetSaveRef.current) {
+      skipOffsetSaveRef.current = false;
+      return;
+    }
+    localStorage.setItem(`bq_karaoke_offset_${nowVideoId}`, String(offset));
+    localStorage.setItem('bq_karaoke_offset', String(offset));
+  }, [offset, nowVideoId]);
 
   // load synced lyrics when karaoke mode is on
   useEffect(() => {
@@ -240,7 +258,14 @@ export default function Host() {
         <div className="karaoke-status">โหลดเนื้อเพลงไม่สำเร็จ</div>
       )}
       {lyrics.status === 'ready' && lyrics.lines.length > 0 && (
-        <Karaoke lines={lyrics.lines} current={currentTime} offset={offset} />
+        <Karaoke
+          lines={lyrics.lines}
+          current={progress.current}
+          playing={progress.playing}
+          sampledAt={progress.at}
+          offset={offset}
+          onPickLine={syncToLine}
+        />
       )}
     </div>
   ) : null;
@@ -268,6 +293,28 @@ export default function Host() {
   function resetQueue() {
     if (!window.confirm('ล้างคิวทั้งหมด? เพลงที่เล่นไปแล้วจะหายด้วย')) return;
     hostAction('host:reset', {}, 'ล้างคิวแล้ว');
+  }
+
+  function nudgeOffset(delta) {
+    setOffset((v) => {
+      const next = Math.round((v + delta) * 10) / 10;
+      return Math.max(-60, Math.min(60, next));
+    });
+  }
+
+  function playbackTimeNow() {
+    const base = progress.current || 0;
+    if (!progress.playing || !progress.at) return base;
+    return base + Math.min(1.5, (performance.now() - progress.at) / 1000);
+  }
+
+  function syncToLine(line) {
+    if (!line) return;
+    const now = playbackTimeNow();
+    const next = Math.round((line.t - now) * 10) / 10;
+    const clamped = Math.max(-60, Math.min(60, next));
+    setOffset(clamped);
+    show(`ซิงก์เนื้อเพลงแล้ว (${clamped > 0 ? '+' : ''}${clamped.toFixed(1)}s)`, 'success');
   }
 
   if (!authed && !roomCode) {
@@ -368,7 +415,7 @@ export default function Host() {
             overlay={karaokeOverlay}
             preview={poster}
             previewSeconds={5}
-            onProgress={(p) => setCurrentTime(p.current)}
+            onProgress={setProgress}
             onEnded={(songId) => socket.emit('player:ended', { songId })}
             onError={(songId, code) => socket.emit('player:error', { songId, code })}
             onSkip={() => hostAction('host:skip', {}, 'ข้ามเพลงแล้ว')}
@@ -418,11 +465,13 @@ export default function Host() {
                 ＋ ห้องใหม่
               </button>
               {karaoke && (
-                <div className="offset-group" title="ปรับให้ซับตรงกับเสียง">
+                <div className="offset-group" title="ปรับให้ซับตรงกับเสียง (จำค่าแยกตามเพลง)">
                   <span>เลื่อนซับ</span>
-                  <button onClick={() => setOffset((v) => Math.round((v - 0.5) * 10) / 10)}>−0.5</button>
+                  <button onClick={() => nudgeOffset(-0.5)}>−0.5</button>
+                  <button onClick={() => nudgeOffset(-0.1)}>−0.1</button>
                   <span className="offset-value">{offset > 0 ? '+' : ''}{offset.toFixed(1)}s</span>
-                  <button onClick={() => setOffset((v) => Math.round((v + 0.5) * 10) / 10)}>+0.5</button>
+                  <button onClick={() => nudgeOffset(0.1)}>+0.1</button>
+                  <button onClick={() => nudgeOffset(0.5)}>+0.5</button>
                   <button onClick={() => setOffset(0)} title="รีเซ็ต">↺</button>
                 </div>
               )}

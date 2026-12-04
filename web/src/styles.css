@@ -1121,8 +1121,8 @@ a {
 }
 
 .now-strip-main {
-  min-width: 0;
-  flex: 1;
+  min-width: 240px;
+  flex: 1 1 280px;
 }
 
 .now-strip-label {

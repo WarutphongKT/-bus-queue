@@ -33,6 +33,7 @@ export default function Player({
   const progressCbRef = useRef(onProgress);
   const previewRef = useRef(preview);
   const previewSecondsRef = useRef(previewSeconds);
+  const playingRef = useRef(false);
   songRef.current = song;
   progressCbRef.current = onProgress;
   previewRef.current = preview;
@@ -99,6 +100,7 @@ export default function Player({
             const state = event.data;
             if (state === 1) {
               if (!allowPlayRef.current) {
+                playingRef.current = false;
                 try {
                   playerRef.current?.pauseVideo();
                 } catch {
@@ -106,10 +108,14 @@ export default function Player({
                 }
                 return;
               }
+              playingRef.current = true;
               setPlaying(true);
               setShowPoster(false);
             }
-            if (state === 2 || state === 0) setPlaying(false);
+            if (state === 2 || state === 0) {
+              playingRef.current = false;
+              setPlaying(false);
+            }
             if (state === 0) onEnded?.(songRef.current?.id);
           },
           onError: (event) => onError?.(songRef.current?.id, event.data),
@@ -190,8 +196,13 @@ export default function Player({
       const p = playerRef.current;
       if (!p?.getCurrentTime) return;
       try {
-        const next = { current: p.getCurrentTime() || 0, duration: p.getDuration() || 0 };
-        setProgress(next);
+        const next = {
+          current: p.getCurrentTime() || 0,
+          duration: p.getDuration() || 0,
+          playing: playingRef.current,
+          at: performance.now(),
+        };
+        setProgress({ current: next.current, duration: next.duration });
         progressCbRef.current?.(next);
       } catch {
         /* ignore */
@@ -237,6 +248,7 @@ export default function Player({
   function dismissPoster() {
     allowPlayRef.current = true;
     setShowPoster(false);
+    playingRef.current = true;
     setPlaying(true);
     try {
       playerRef.current?.playVideo();
@@ -280,7 +292,7 @@ export default function Player({
       /* ignore */
     }
     setProgress({ current: seconds, duration });
-    progressCbRef.current?.({ current: seconds, duration });
+    progressCbRef.current?.({ current: seconds, duration, playing: playingRef.current, at: performance.now() });
   }
 
   function seekBy(seconds) {
@@ -294,7 +306,7 @@ export default function Player({
       /* ignore */
     }
     setProgress({ current: next, duration });
-    progressCbRef.current?.({ current: next, duration });
+    progressCbRef.current?.({ current: next, duration, playing: playingRef.current, at: performance.now() });
   }
 
   function onTrackDown(event) {

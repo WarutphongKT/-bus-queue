@@ -28,6 +28,15 @@
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75);
 }
 
+.k-line.pickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.k-line.pickable:hover {
+  color: #fff;
+}
+
 .k-line.past {
   opacity: 0.3;
 }
